@@ -1,0 +1,3 @@
+Let matches be ["Arena", "Harbor", "Citadel"].
+For each match in matches:
+    Show "Available match: {match}".

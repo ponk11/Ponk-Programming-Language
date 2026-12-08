@@ -1,0 +1,6 @@
+Let health be 100.
+Let player name be "Rookie".
+If health is greater than 0:
+    Show "Welcome, {player name}!"
+Otherwise:
+    Show "Game over."

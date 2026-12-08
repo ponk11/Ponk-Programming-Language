@@ -1,0 +1,7 @@
+To add bonus from total (whole number) and bonus (whole number):
+  Give back total plus bonus
+Let score be 0
+Repeat with index from 1 to 5:
+  Add index to score
+Set score to add bonus from score and 5
+Show "Total score: {score}"

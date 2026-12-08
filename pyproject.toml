@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ponk-programming-language"
+version = "0.1.0"
+description = "A natural-language programming language with multiple code-generation targets."
+requires-python = ">=3.11"
+
+[project.scripts]
+plain = "src.cli:main"
+
+[tool.setuptools]
+packages = ["src"]
