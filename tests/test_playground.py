@@ -40,10 +40,66 @@ class PlaygroundHttpTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(content_type.startswith("text/html"))
-        self.assertIn("Ponk Playground", body)
+        self.assertIn("Ponk Studio", body)
+        self.assertIn("PROJECT FILES", body)
+        self.assertIn("New file", body)
+        self.assertIn("localStorage", body)
+        self.assertIn("Run project", body)
         self.assertIn("/api/run", body)
         self.assertIn("Copy output", body)
         self.assertIn("Compiler and runtime messages", body)
+
+    def test_compiles_and_runs_a_multi_file_project(self) -> None:
+        body = json.dumps(
+            {
+                "files": {
+                    "main.plain": 'Let answer be double from 21\nShow "Answer: {answer}"',
+                    "helpers.plain": "To double from value:\n    Give back value times 2",
+                }
+            }
+        ).encode()
+        status, _, response = self._request(
+            "POST",
+            "/api/run",
+            body,
+            {"Content-Type": "application/json"},
+        )
+
+        self.assertEqual(status, 200)
+        result = json.loads(response)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["output"], "Answer: 42\n")
+
+    def test_project_diagnostics_name_the_source_file(self) -> None:
+        body = json.dumps(
+            {
+                "files": {
+                    "main.plain": "Show 1",
+                    "helpers.plain": "Show unknown",
+                }
+            }
+        ).encode()
+        status, _, response = self._request(
+            "POST",
+            "/api/run",
+            body,
+            {"Content-Type": "application/json"},
+        )
+
+        self.assertEqual(status, 400)
+        self.assertIn("helpers.plain:1", json.loads(response)["error"])
+
+    def test_project_rejects_non_source_filenames(self) -> None:
+        body = json.dumps({"files": {"../main.plain": "Show 1"}}).encode()
+        status, _, response = self._request(
+            "POST",
+            "/api/run",
+            body,
+            {"Content-Type": "application/json"},
+        )
+
+        self.assertEqual(status, 400)
+        self.assertIn("filenames must be simple names", json.loads(response)["error"])
 
     def test_compiles_and_runs_submitted_source(self) -> None:
         body = json.dumps({"source": 'Let answer be 6 times 7.\nShow "Answer: {answer}".'}).encode()

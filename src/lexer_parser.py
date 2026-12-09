@@ -68,11 +68,20 @@ class _SourceLine:
 _NOISE = {"the", "a", "an", "please", "then", "currently", "now"}
 _OPERATORS = {
     "is not equal to": ("!=", 3),
+    "not equal to": ("!=", 3),
+    "is not": ("!=", 3),
     "is equal to": ("==", 3),
+    "equal to": ("==", 3),
+    "equals": ("==", 3),
+    "is": ("==", 3),
     "is greater than": (">", 3),
+    "greater than": (">", 3),
     "is less than": ("<", 3),
+    "less than": ("<", 3),
     "is at least": (">=", 3),
+    "at least": (">=", 3),
     "is at most": ("<=", 3),
+    "at most": ("<=", 3),
     "divided by": ("/", 4),
     "to the power of": ("**", 5),
     "joined with": ("+", 2),
@@ -88,7 +97,7 @@ _OPERATOR_PATTERN = "|".join(
 )
 _EXPR_TOKEN = re.compile(
     rf'\s*(?:(?P<string>"(?:\\.|[^"\\])*")|(?P<number>\d[\d_]*(?:\.\d[\d_]*)?)|'
-    rf'(?P<operator>{_OPERATOR_PATTERN})|(?P<punct>[(),\[\]])|'
+    rf'(?P<operator>(?<![A-Za-z0-9_])(?:{_OPERATOR_PATTERN})(?![A-Za-z0-9_]))|(?P<punct>[(),\[\]])|'
     r"(?P<word>[A-Za-z_][A-Za-z0-9_]*))",
     re.IGNORECASE,
 )
@@ -111,6 +120,15 @@ _REPEAT_RANGE = re.compile(
 )
 _FOR_EACH = re.compile(r"For\s+each\s+(.+?)\s+in\s+(.+)", re.IGNORECASE)
 _FUNCTION = re.compile(r"To\s+(.+?)\s*(?:\((.*?)\))?", re.IGNORECASE)
+_DISPLAY = re.compile(r"(?:print|display|say|write)\s+(.+)", re.IGNORECASE)
+_DECLARE = re.compile(
+    r"(?:create|make|define)\s+(?:a\s+)?variable\s+(?:called|named)\s+(.+?)\s+"
+    r"(?:with\s+(?:the\s+)?value|as)\s+(.+)",
+    re.IGNORECASE,
+)
+_CHANGE = re.compile(r"(?:change|update)\s+(.+?)\s+to\s+(.+)", re.IGNORECASE)
+_MAKE_EQUAL = re.compile(r"make\s+(.+?)\s+equal\s+to\s+(.+)", re.IGNORECASE)
+_INCREASE = re.compile(r"(increase|decrease)\s+(.+?)\s+by\s+(.+)", re.IGNORECASE)
 
 
 def _strip_period(text: str) -> str:
@@ -358,12 +376,30 @@ class Parser:
         text = _strip_period(source_line.text)
         line = source_line.number
         loc = SourceLocation(line)
+        while True:
+            conversational_prefix = re.match(
+                r"^(?:and\s+then|please|then|now|also|i\s+want\s+to|"
+                r"i\s+would\s+like\s+to|i'd\s+like\s+to)\b\s*",
+                text,
+                re.IGNORECASE,
+            )
+            if not conversational_prefix:
+                break
+            text = text[conversational_prefix.end() :].lstrip()
 
         match = _LET.fullmatch(text)
         if match:
             name, declared_type, value = match.groups()
             return Let(loc, _normalise_name(name), parse_expression(value, line), declared_type)
+        match = _DECLARE.fullmatch(text)
+        if match:
+            name, value = match.groups()
+            return Let(loc, _normalise_name(name), parse_expression(value, line))
         match = _ASSIGN.fullmatch(text)
+        if match:
+            name, value = match.groups()
+            return Assign(loc, _normalise_name(name), parse_expression(value, line))
+        match = _CHANGE.fullmatch(text) or _MAKE_EQUAL.fullmatch(text)
         if match:
             name, value = match.groups()
             return Assign(loc, _normalise_name(name), parse_expression(value, line))
@@ -371,6 +407,11 @@ class Parser:
         if match:
             value, name = match.groups()
             return Mutate(loc, _normalise_name(name), "+", parse_expression(value, line))
+        match = _INCREASE.fullmatch(text)
+        if match:
+            direction, name, value = match.groups()
+            operator = "+" if direction.lower() == "increase" else "-"
+            return Mutate(loc, _normalise_name(name), operator, parse_expression(value, line))
         match = _SUBTRACT.fullmatch(text)
         if match:
             value, name = match.groups()
@@ -394,6 +435,10 @@ class Parser:
             return ListCreate(loc, _normalise_name(name), items)
         if text.lower().startswith("if ") and text.endswith(":"):
             condition = parse_expression(text[3:-1], line)
+            body = self._required_block(source_line.indent, line)
+            return If(loc, [IfBranch(loc, condition, body)])
+        if text.lower().startswith("when ") and text.endswith(":"):
+            condition = parse_expression(text[5:-1], line)
             body = self._required_block(source_line.indent, line)
             return If(loc, [IfBranch(loc, condition, body)])
         if text.lower().startswith("while ") and text.endswith(":"):
@@ -441,6 +486,9 @@ class Parser:
             return Break(loc)
         if text.lower() == "skip to next item":
             return Continue(loc)
+        match = _DISPLAY.fullmatch(text)
+        if match:
+            return Show(loc, parse_expression(match.group(1), line))
         if text.lower().startswith("show "):
             return Show(loc, parse_expression(text[5:], line))
         if text.lower().endswith(":"):

@@ -21,12 +21,14 @@ playground:
 python -m src.cli serve
 ```
 
-Open **http://127.0.0.1:8000** in your browser. Edit the sample Ponk program
-in the editor and click **Run** (or press Ctrl+Enter / Cmd+Enter) to compile
-and execute it. The output or any compiler diagnostics appear below the editor.
-Stop the server with Ctrl+C in the terminal. The playground binds only to your
-own computer and does not require installing a package or starting a separate
-web framework.
+Open **http://127.0.0.1:8000** in your browser. The local studio includes a
+file list, editor, and console. Create, rename, delete, and switch between
+`.plain` files; the project is saved in that browser's local storage. Click
+**Run project** (or press Ctrl+Enter / Cmd+Enter) to compile and run all the
+files together. Functions and variables are shared across project files, and
+diagnostics identify the file and line. Stop the server with Ctrl+C in the
+terminal. The studio binds only to your own computer and does not require
+installing a package or starting a separate web framework.
 
 To use a different local port:
 
@@ -103,6 +105,12 @@ Show count
 Let count be 3.
 Show count.
 ```
+
+Ponk also accepts a few common conversational alternatives, such as
+`Please display count`, `Increase count by 1`, and
+`When count is at least 3:`. This is still a defined grammar, not unrestricted
+English translation: unsupported instructions need to be rewritten using a
+supported Ponk statement.
 
 The compiler checks that names are defined, functions and loop control are used
 in valid places, and expressions follow Ponk's grammar. Invalid code is

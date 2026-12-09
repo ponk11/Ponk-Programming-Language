@@ -35,6 +35,26 @@ class ParserTests(unittest.TestCase):
 
         self.assertEqual(analyze(parse(source), source), [])
 
+    def test_accepts_conversational_english_statement_variants(self) -> None:
+        source = (
+            "I want to create a variable called score with the value 0\n"
+            "Please increase score by 2\n"
+            "When score is at least 2:\n"
+            "    Display score\n"
+        )
+
+        self.assertEqual(analyze(parse(source), source), [])
+
+    def test_english_comparison_words_do_not_split_identifier_names(self) -> None:
+        source = (
+            "Let island be 3\n"
+            "If island is 3:\n"
+            "    If island equals 3:\n"
+            "        Show island\n"
+        )
+
+        self.assertEqual(analyze(parse(source), source), [])
+
     def test_reports_inconsistent_indentation(self) -> None:
         with self.assertRaisesRegex(ParseError, "Unexpected indentation"):
             parse("If true:\n  Show 1.\n   Show 2.\n")

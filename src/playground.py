@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 MAX_SOURCE_BYTES = 64 * 1024
+MAX_REQUEST_BYTES = 256 * 1024
+MAX_PROJECT_FILES = 50
 PLAYGROUND_TIMEOUT_SECONDS = 3
 MAX_OUTPUT_BYTES = 1024 * 1024
 
@@ -21,52 +24,217 @@ _PAGE = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ponk Playground</title>
+  <title>Ponk Studio</title>
   <style>
-    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #10131b; color: #e8eaf0; }
-    body { max-width: 1000px; margin: 0 auto; padding: 32px 20px; }
-    h1 { margin-bottom: 4px; } p { color: #aab1c2; }
-    textarea { box-sizing: border-box; width: 100%; min-height: 390px; padding: 16px; border: 1px solid #394154; border-radius: 8px; background: #171c27; color: #f0f3fa; font: 15px/1.6 ui-monospace, monospace; tab-size: 4; resize: vertical; }
-    button { margin: 12px 0; padding: 10px 18px; border: 0; border-radius: 6px; background: #8b7bff; color: #101018; font-weight: 700; cursor: pointer; }
-    button:disabled { opacity: .6; cursor: wait; }
-    pre { min-height: 60px; padding: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #394154; border-radius: 8px; background: #171c27; }
-    .hint { font-size: 14px; } .error { color: #ff9a9a; } .success { color: #88e0ad; }
-    .console-heading { display: flex; align-items: center; gap: 12px; }
-    .console-heading h2 { margin-right: auto; }
-    .console-heading button { background: #30384a; color: #e8eaf0; }
-    .console-label { margin-bottom: -8px; font-size: 13px; font-weight: 700; color: #aab1c2; }
+    :root { color-scheme: dark; font: 15px system-ui, sans-serif; background: #0c1018; color: #e8eaf0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    button { border: 1px solid #384256; border-radius: 6px; background: #202737; color: #e8eaf0; padding: 8px 12px; font: inherit; cursor: pointer; }
+    button:hover { background: #2a3448; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .topbar { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid #293143; background: #121824; }
+    .brand { margin: 0; font-size: 20px; }
+    .local-badge { border: 1px solid #275c48; border-radius: 99px; padding: 3px 9px; color: #88e0ad; font-size: 12px; }
+    .top-hint { margin-left: auto; color: #aab1c2; font-size: 13px; }
+    .workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 57px); }
+    .sidebar { padding: 16px 10px; border-right: 1px solid #293143; background: #111722; }
+    .project-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 7px 10px; color: #aab1c2; font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+    .project-heading button { padding: 4px 9px; font-size: 18px; line-height: 1; }
+    #file-list { display: grid; gap: 3px; }
+    .file-item { width: 100%; border-color: transparent; background: transparent; text-align: left; }
+    .file-item.active { border-color: #434a72; background: #25283e; color: #c9c4ff; }
+    .sidebar-hint { margin: 18px 7px; color: #8f99ad; font-size: 12px; line-height: 1.6; }
+    .main { min-width: 0; display: flex; flex-direction: column; padding: 16px 20px 24px; gap: 12px; }
+    .filebar, .runbar, .console-heading { display: flex; align-items: center; gap: 8px; }
+    .filename { overflow: hidden; margin-right: auto; font: 14px ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+    #source { width: 100%; min-height: 43vh; flex: 1 1 400px; padding: 16px; border: 1px solid #394154; border-radius: 8px; outline: none; background: #141a25; color: #f0f3fa; font: 15px/1.65 ui-monospace, monospace; tab-size: 4; resize: vertical; }
+    #source:focus { border-color: #8b7bff; }
+    .run-button { border-color: #8b7bff; background: #8b7bff; color: #101018; font-weight: 700; }
+    .run-button:hover { background: #a095ff; }
+    .hint { color: #aab1c2; font-size: 13px; }
+    .error { color: #ff9a9a; } .success { color: #88e0ad; }
+    .console-heading h2 { margin: 0 auto 0 0; font-size: 16px; }
+    .console-heading button { padding: 6px 10px; }
+    .console-label { margin: 0 0 -7px; color: #aab1c2; font-size: 12px; font-weight: 700; }
+    pre { min-height: 54px; max-height: 180px; margin: 0; padding: 13px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #394154; border-radius: 8px; background: #141a25; }
+    @media (max-width: 680px) {
+      .workspace { grid-template-columns: 1fr; }
+      .sidebar { border-right: 0; border-bottom: 1px solid #293143; }
+      #file-list { display: flex; overflow-x: auto; }
+      .file-item { width: auto; flex: 0 0 auto; }
+      .sidebar-hint { display: none; }
+      .main { padding: 12px; }
+      .top-hint { display: none; }
+    }
   </style>
 </head>
 <body>
-  <h1>Ponk Playground</h1>
-  <p>Write Ponk code below and run it with the local compiler.</p>
-  <label for="source">Your Ponk program</label>
-  <textarea id="source" spellcheck="false" aria-label="Ponk source code"></textarea>
-  <div><button id="run" type="button">Run</button> <span class="hint">Shortcut: Ctrl+Enter (or Cmd+Enter)</span></div>
-  <div class="console-heading">
-    <h2>Console</h2>
-    <span id="status" class="hint" role="status">Ready</span>
-    <button id="copy" type="button">Copy output</button>
-    <button id="clear" type="button">Clear</button>
+  <header class="topbar">
+    <h1 class="brand">Ponk Studio</h1>
+    <span class="local-badge">Local workspace</span>
+    <span id="save-status" class="hint" role="status">Saved in this browser</span>
+    <span class="top-hint">Ctrl+Enter / Cmd+Enter to run project</span>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Project files">
+      <div class="project-heading"><span>PROJECT FILES</span><button id="new-file" type="button" aria-label="New file" title="New file">+</button></div>
+      <nav id="file-list" aria-label="Files"></nav>
+      <p class="sidebar-hint">Files are saved in this browser. Run compiles the whole project, so functions in one file can be used from another.</p>
+    </aside>
+    <main class="main">
+      <div class="filebar">
+        <span id="active-name" class="filename"></span>
+        <button id="rename-file" type="button">Rename</button>
+        <button id="delete-file" type="button">Delete</button>
+      </div>
+      <label for="source" class="hint">Ponk source</label>
+      <textarea id="source" spellcheck="false" aria-label="Ponk source code"></textarea>
+      <div class="runbar">
+        <button id="run" class="run-button" type="button">Run project</button>
+        <span id="status" class="hint" role="status">Ready</span>
+      </div>
+      <div class="console-heading">
+        <h2>Console</h2>
+        <button id="copy" type="button">Copy output</button>
+        <button id="clear" type="button">Clear</button>
+      </div>
+      <p class="console-label">Program output</p>
+      <pre id="output" aria-live="polite">Run your project to see its output.</pre>
+      <p class="console-label">Compiler and runtime messages</p>
+      <pre id="diagnostics" aria-live="polite">Errors and warnings will appear here.</pre>
+    </main>
   </div>
-  <p class="console-label">Program output</p>
-  <pre id="output" aria-live="polite">Run your program to see its output.</pre>
-  <p class="console-label">Compiler and runtime messages</p>
-  <pre id="diagnostics" aria-live="polite">Errors and warnings will appear here.</pre>
   <script>
     const source = document.querySelector("#source");
     const output = document.querySelector("#output");
     const diagnostics = document.querySelector("#diagnostics");
     const status = document.querySelector("#status");
+    const saveStatus = document.querySelector("#save-status");
     const button = document.querySelector("#run");
     const copyButton = document.querySelector("#copy");
     const clearButton = document.querySelector("#clear");
-    source.value = `Let total be 0.
-Repeat with number from 1 to 5:
-    Add number to total.
-Show "The total is {total}".`;
+    const fileList = document.querySelector("#file-list");
+    const activeName = document.querySelector("#active-name");
+    const renameButton = document.querySelector("#rename-file");
+    const deleteButton = document.querySelector("#delete-file");
+    const storageKey = "ponk.studio.workspace.v1";
+    const defaultFiles = {
+      "main.plain": `Let answer be double from 21
+Show "Answer: {answer}"`,
+      "helpers.plain": `To double from value:
+    Give back value times 2`
+    };
+    const validFilename = name => /^[A-Za-z0-9][A-Za-z0-9 _-]{0,55}\\.plain$/i.test(name);
+    let files = JSON.parse(JSON.stringify(defaultFiles));
+    let activeFile = "main.plain";
+
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved !== null) {
+        const workspace = JSON.parse(saved);
+        if (!workspace || typeof workspace !== "object" || !workspace.files ||
+            typeof workspace.files !== "object" || Array.isArray(workspace.files) ||
+            Object.keys(workspace.files).length === 0 ||
+            Object.keys(workspace.files).some(name => !validFilename(name) || typeof workspace.files[name] !== "string")) {
+          throw new Error("Saved workspace has an invalid format.");
+        }
+        files = workspace.files;
+        activeFile = validFilename(workspace.activeFile) && files[workspace.activeFile]
+          ? workspace.activeFile : Object.keys(files)[0];
+      }
+    } catch (error) {
+      saveStatus.textContent = `Could not restore saved files: ${error.message}`;
+      saveStatus.className = "hint error";
+    }
+
+    function saveWorkspace() {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({ files, activeFile }));
+        saveStatus.textContent = "Saved in this browser";
+        saveStatus.className = "hint success";
+      } catch (error) {
+        saveStatus.textContent = `Could not save workspace: ${error.message}`;
+        saveStatus.className = "hint error";
+      }
+    }
+
+    function renderFiles() {
+      fileList.replaceChildren();
+      const names = Object.keys(files).sort((left, right) => {
+        if (left === "main.plain") return -1;
+        if (right === "main.plain") return 1;
+        return left.localeCompare(right);
+      });
+      for (const name of names) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = `file-item${name === activeFile ? " active" : ""}`;
+        item.textContent = name;
+        item.setAttribute("aria-current", name === activeFile ? "page" : "false");
+        item.addEventListener("click", () => openFile(name));
+        fileList.append(item);
+      }
+      activeName.textContent = activeFile;
+      source.value = files[activeFile];
+      deleteButton.disabled = names.length <= 1;
+    }
+
+    function openFile(name) {
+      activeFile = name;
+      renderFiles();
+      saveWorkspace();
+    }
+
+    document.querySelector("#new-file").addEventListener("click", () => {
+      const name = prompt("New file name (end it with .plain):", "new-file.plain");
+      if (name === null) return;
+      if (!validFilename(name)) {
+        status.className = "hint error";
+        status.textContent = "Use a simple filename ending in .plain.";
+        return;
+      }
+      if (Object.hasOwn(files, name)) {
+        status.className = "hint error";
+        status.textContent = "A file with that name already exists.";
+        return;
+      }
+      files[name] = "";
+      activeFile = name;
+      renderFiles();
+      saveWorkspace();
+      source.focus();
+    });
+
+    renameButton.addEventListener("click", () => {
+      const name = prompt("Rename file:", activeFile);
+      if (name === null || name === activeFile) return;
+      if (!validFilename(name)) {
+        status.className = "hint error";
+        status.textContent = "Use a simple filename ending in .plain.";
+        return;
+      }
+      if (Object.hasOwn(files, name)) {
+        status.className = "hint error";
+        status.textContent = "A file with that name already exists.";
+        return;
+      }
+      files[name] = files[activeFile];
+      delete files[activeFile];
+      activeFile = name;
+      renderFiles();
+      saveWorkspace();
+    });
+
+    deleteButton.addEventListener("click", () => {
+      if (Object.keys(files).length <= 1 || !confirm(`Delete ${activeFile}?`)) return;
+      delete files[activeFile];
+      activeFile = Object.keys(files)[0];
+      renderFiles();
+      saveWorkspace();
+    });
 
     async function runProgram() {
+      saveWorkspace();
       button.disabled = true;
       button.textContent = "Running...";
       output.classList.remove("error");
@@ -80,7 +248,7 @@ Show "The total is {total}".`;
         const response = await fetch("/api/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source: source.value })
+          body: JSON.stringify({ files })
         });
         const result = await response.json();
         output.textContent = result.output || "(program produced no output)";
@@ -120,6 +288,11 @@ Show "The total is {total}".`;
     source.addEventListener("keydown", event => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") runProgram();
     });
+    source.addEventListener("input", () => {
+      files[activeFile] = source.value;
+      saveWorkspace();
+    });
+    renderFiles();
   </script>
 </body>
 </html>
@@ -136,17 +309,27 @@ def _process_limits() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def _run_source(source: str) -> tuple[int, dict[str, Any]]:
+def _run_source(
+    source: str,
+    source_map: dict[int, tuple[str, int]] | None = None,
+) -> tuple[int, dict[str, Any]]:
     from src.cli import _compile_source
 
     started = time.perf_counter()
     try:
         generated = _compile_source(source, "python", "<playground>")
     except ValueError as error:
+        message = str(error)
+        if source_map:
+            message = re.sub(
+                r"(?m)^Line (\d+)(?=[:,])",
+                lambda match: _format_source_location(int(match.group(1)), source_map),
+                message,
+            )
         return 400, {
             "ok": False,
             "output": "",
-            "error": str(error),
+            "error": message,
             "duration_ms": round((time.perf_counter() - started) * 1000),
         }
 
@@ -188,6 +371,42 @@ def _run_source(source: str) -> tuple[int, dict[str, Any]]:
     }
 
 
+def _format_source_location(line: int, source_map: dict[int, tuple[str, int]]) -> str:
+    location = source_map.get(line)
+    if location is None:
+        return f"Line {line}"
+    filename, local_line = location
+    return f"{filename}:{local_line}"
+
+
+def _merge_project_files(files: dict[str, Any]) -> tuple[str, dict[int, tuple[str, int]]]:
+    if not files:
+        raise ValueError("Project must contain at least one source file.")
+    if len(files) > MAX_PROJECT_FILES:
+        raise ValueError(f"Project cannot contain more than {MAX_PROJECT_FILES} files.")
+
+    total_bytes = 0
+    for filename, content in files.items():
+        if not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9 _-]{0,55}\.plain", filename, re.IGNORECASE
+        ):
+            raise ValueError("Project filenames must be simple names ending in .plain.")
+        if not isinstance(content, str):
+            raise ValueError(f"Source for {filename} must be a string.")
+        total_bytes += len(content.encode("utf-8"))
+    if total_bytes > MAX_SOURCE_BYTES:
+        raise ValueError(f"Project source must total no more than {MAX_SOURCE_BYTES} bytes.")
+
+    lines: list[str] = []
+    source_map: dict[int, tuple[str, int]] = {}
+    ordered_names = sorted(files, key=lambda name: (name != "main.plain", name.lower()))
+    for filename in ordered_names:
+        for local_line, text in enumerate(files[filename].splitlines(), 1):
+            lines.append(text)
+            source_map[len(lines)] = (filename, local_line)
+    return "\n".join(lines), source_map
+
+
 def _read_output(stream: Any) -> str:
     stream.seek(0)
     return stream.read(MAX_OUTPUT_BYTES).decode("utf-8", errors="replace")
@@ -224,21 +443,35 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._send_json(400, {"ok": False, "output": "", "error": "A valid Content-Length header is required."})
             return
-        if content_length < 0 or content_length > MAX_SOURCE_BYTES:
-            self._send_json(413, {"ok": False, "output": "", "error": f"Source must be no larger than {MAX_SOURCE_BYTES} bytes."})
+        if content_length < 0 or content_length > MAX_REQUEST_BYTES:
+            self._send_json(413, {"ok": False, "output": "", "error": f"Request must be no larger than {MAX_REQUEST_BYTES} bytes."})
             return
         try:
             payload = json.loads(self.rfile.read(content_length))
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._send_json(400, {"ok": False, "output": "", "error": "Request body must be valid JSON."})
             return
-        if not isinstance(payload, dict) or not isinstance(payload.get("source"), str):
-            self._send_json(400, {"ok": False, "output": "", "error": "JSON body must contain a source string."})
+        if not isinstance(payload, dict):
+            self._send_json(400, {"ok": False, "output": "", "error": "JSON body must be an object."})
             return
-        if len(payload["source"].encode("utf-8")) > MAX_SOURCE_BYTES:
-            self._send_json(413, {"ok": False, "output": "", "error": f"Source must be no larger than {MAX_SOURCE_BYTES} bytes."})
-            return
-        status, result = _run_source(payload["source"])
+        if "files" in payload:
+            if not isinstance(payload["files"], dict):
+                self._send_json(400, {"ok": False, "output": "", "error": "Project files must be a filename-to-source object."})
+                return
+            try:
+                project_source, source_map = _merge_project_files(payload["files"])
+            except ValueError as error:
+                self._send_json(400, {"ok": False, "output": "", "error": str(error)})
+                return
+            status, result = _run_source(project_source, source_map)
+        else:
+            if not isinstance(payload.get("source"), str):
+                self._send_json(400, {"ok": False, "output": "", "error": "JSON body must contain a source string or project files."})
+                return
+            if len(payload["source"].encode("utf-8")) > MAX_SOURCE_BYTES:
+                self._send_json(413, {"ok": False, "output": "", "error": f"Source must be no larger than {MAX_SOURCE_BYTES} bytes."})
+                return
+            status, result = _run_source(payload["source"])
         self._send_json(status, result)
 
     def _valid_local_request(self) -> bool:

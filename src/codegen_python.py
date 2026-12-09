@@ -119,7 +119,9 @@ def _emit_statements(statements: list[Statement], level: int = 0) -> list[str]:
 
 
 def generate(program: Program) -> str:
-    body = _emit_statements(program.statements)
+    functions = [statement for statement in program.statements if isinstance(statement, FunctionDef)]
+    executable = [statement for statement in program.statements if not isinstance(statement, FunctionDef)]
+    body = _emit_statements(functions) + _emit_statements(executable)
     return "import math\n\n" + ("\n".join(body) if body else "pass") + "\n"
 
 
