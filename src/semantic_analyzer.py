@@ -16,6 +16,7 @@ from src.ast_nodes import (
     FunctionDef,
     If,
     Index,
+    IndexAssign,
     Let,
     ListCreate,
     ListLiteral,
@@ -92,7 +93,29 @@ class SemanticAnalyzer:
         elif isinstance(expression, Call):
             if isinstance(expression.callee, Name):
                 callee = expression.callee.identifier
-                builtins = {"len", "length", "abs", "min", "max", "sqrt", "str", "int", "float"}
+                builtins = {
+                    "len", "length", "abs", "min", "max", "sqrt", "square_root",
+                    "str", "int", "float", "on_click", "on_board_click", "render_board",
+                }
+                if callee in {"on_click", "on_board_click", "render_board"} and self.target != "web":
+                    self._report(
+                        expression.location.line,
+                        "Interactive board features are only available for the web target.",
+                        "Build or preview this program with the web target.",
+                    )
+                if callee in {"on_click", "on_board_click", "render_board"} and (
+                    len(expression.arguments) != 1
+                    or not isinstance(expression.arguments[0], Name)
+                    or (
+                        callee != "render_board"
+                        and expression.arguments[0].identifier not in self.functions
+                    )
+                ):
+                    self._report(
+                        expression.location.line,
+                        "Interactive board setup requires one list name or defined action.",
+                        "Render a named list as a game board and register a defined action for board clicks.",
+                    )
                 if callee not in self.functions and callee not in builtins and not self._defined(callee):
                     self._report(expression.location.line, f"Action '{callee.replace('_', ' ')}' is not defined.", "Define the action first with a 'To ...:' block.")
             else:
@@ -122,6 +145,15 @@ class SemanticAnalyzer:
                 self._expr(statement.value)
                 if not self._defined(statement.name):
                     self._report(statement.location.line, f"'{statement.name.replace('_', ' ')}' is assigned before it is defined.", "Declare it first with a 'Let ... be ...' statement.")
+            elif isinstance(statement, IndexAssign):
+                self._expr(statement.index)
+                self._expr(statement.value)
+                if not self._defined(statement.collection):
+                    self._report(
+                        statement.location.line,
+                        f"'{statement.collection.replace('_', ' ')}' is updated before it is defined.",
+                        "Declare the list first with a 'Let ... be ...' statement.",
+                    )
             elif isinstance(statement, Mutate):
                 self._expr(statement.value)
                 if not self._defined(statement.name):

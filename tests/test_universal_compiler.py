@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from src import codegen_cpp, codegen_java, codegen_python, codegen_web
-from src.ast_nodes import If, Let, RangeLoop
+from src.ast_nodes import If, IndexAssign, RangeLoop
 from src.lexer_parser import ParseError, parse
 from src.semantic_analyzer import analyze
 
@@ -40,10 +40,60 @@ class ParserTests(unittest.TestCase):
             "I want to create a variable called score with the value 0\n"
             "Please increase score by 2\n"
             "When score is at least 2:\n"
-            "    Display score\n"
+            "    Show me the score\n"
         )
 
         self.assertEqual(analyze(parse(source), source), [])
+
+    def test_ignores_star_comments_and_accepts_module_declarations(self) -> None:
+        source = (
+            "*** This is a comment in plain English.\n"
+            "Use helpers\n"
+            "Let answer be 42\n"
+            "*** Show this is still only a comment.\n"
+            "Show answer\n"
+        )
+
+        self.assertEqual(analyze(parse(source), source), [])
+        self.assertEqual(len(parse(source).statements), 3)
+
+    def test_accepts_natural_assignments_comparisons_and_identifier_arguments(self) -> None:
+        source = (
+            "To add values from left and right:\n"
+            "    Give back left plus right\n"
+            "Let first value equal to 20\n"
+            "Let second value is 22\n"
+            "If first value is greater than or equal to 20:\n"
+            "    Show add values from first value and second value\n"
+        )
+
+        self.assertEqual(analyze(parse(source), source), [])
+
+    def test_parses_a_browser_click_action(self) -> None:
+        source = (
+            "Let score be 0\n"
+            "To score point:\n"
+            "    Add 1 to score\n"
+            "On button click run score point\n"
+        )
+        program = parse(source)
+
+        self.assertEqual(analyze(program, source, "web"), [])
+        self.assertIn("only available for the web target", analyze(program, source)[0].message)
+
+    def test_parses_one_based_list_cell_updates_and_board_actions(self) -> None:
+        source = (
+            'Let board be ["", "", "", "", "", "", "", "", ""]\n'
+            "To mark cell from cell number:\n"
+            '    Set board[cell number] to "X"\n'
+            "Render board as a game board\n"
+            "On board cell click run mark cell\n"
+        )
+        program = parse(source)
+
+        self.assertIsInstance(program.statements[1].body[0], IndexAssign)
+        self.assertEqual(analyze(program, source, "web"), [])
+        self.assertIn("only available for the web target", analyze(program, source)[0].message)
 
     def test_english_comparison_words_do_not_split_identifier_names(self) -> None:
         source = (
@@ -58,6 +108,10 @@ class ParserTests(unittest.TestCase):
     def test_reports_inconsistent_indentation(self) -> None:
         with self.assertRaisesRegex(ParseError, "Unexpected indentation"):
             parse("If true:\n  Show 1.\n   Show 2.\n")
+
+    def test_rejects_unrecognized_prose_instead_of_echoing_it(self) -> None:
+        with self.assertRaisesRegex(ParseError, "Unsupported statement"):
+            parse("Make the website show a welcome message.\n")
 
 
 class SemanticTests(unittest.TestCase):
@@ -110,9 +164,55 @@ class CodeGenerationTests(unittest.TestCase):
         self.assertIn("class Main", java)
         self.assertIn("<!doctype html>", web)
 
+    def test_web_target_renders_show_output_as_safe_page_text(self) -> None:
+        web = codegen_web.generate(parse('Show "<script>alert(1)</script>".\n'))
+
+        self.assertIn("line.textContent = String(value)", web)
+        self.assertIn("ponkShow(`\\x3cscript>alert(1)\\x3c/script>`)", web)
+        self.assertIn("main p:first-child", web)
+        self.assertEqual(web.count("</script>"), 1)
+        self.assertNotIn("console.log(", web)
+
+    def test_web_target_registers_a_game_click_handler(self) -> None:
+        source = (
+            "Let score be 0\n"
+            "To score point:\n"
+            "    Add 1 to score\n"
+            "    Show score\n"
+            "On button click run score point\n"
+        )
+        web = codegen_web.generate(parse(source))
+
+        self.assertIn("button.addEventListener('click', callback)", web)
+        self.assertIn("ponkOnClick(score_point)", web)
+
+    def test_web_target_renders_and_updates_an_interactive_board(self) -> None:
+        source = (
+            'Let board be ["", "", "", "", "", "", "", "", ""]\n'
+            "To mark cell from cell number:\n"
+            '    Set board[cell number] to "X"\n'
+            "Render board as a game board\n"
+            "On board cell click run mark cell\n"
+        )
+        web = codegen_web.generate(parse(source))
+
+        self.assertIn("cell.dataset.cell = String(index)", web)
+        self.assertIn("ponkRefreshBoard(board)", web)
+        self.assertIn("ponkOnBoardClick(mark_cell)", web)
+
     def test_python_uses_one_based_list_indexes(self) -> None:
         python = codegen_python.generate(parse("Let values be [10, 20].\nShow values[1].\n"))
         self.assertIn("values[(1) - 1]", python)
+
+    def test_square_root_uses_each_targets_math_library(self) -> None:
+        source = "Show square root from 81.\n"
+        program = parse(source)
+
+        self.assertEqual(analyze(program, source), [])
+        self.assertIn("math.sqrt(81)", codegen_python.generate(program))
+        self.assertIn("std::sqrt(81)", codegen_cpp.generate(program))
+        self.assertIn("Math.sqrt(81L)", codegen_java.generate(program))
+        self.assertIn("Math.sqrt(81)", codegen_web.generate(program))
 
     def test_java_uses_declared_function_parameter_types(self) -> None:
         source = (

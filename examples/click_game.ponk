@@ -1,0 +1,10 @@
+Let score be 0
+Show "Ponk Click Game"
+Show "Click Play to score points."
+Show "Score: {score}"
+
+To score point:
+    Add 1 to score
+    Show "Score: {score}"
+
+On button click run score point

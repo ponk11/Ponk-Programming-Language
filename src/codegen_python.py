@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import re
 
 from src.ast_nodes import (
     Assign,
@@ -16,6 +16,7 @@ from src.ast_nodes import (
     FunctionDef,
     If,
     Index,
+    IndexAssign,
     Let,
     ListCreate,
     ListLiteral,
@@ -33,6 +34,8 @@ from src.ast_nodes import (
     While,
 )
 
+_TEMPLATE_NAME = re.compile(r"\{([A-Za-z_][A-Za-z0-9_ ]*)\}")
+
 
 def expression(node: Expr) -> str:
     if isinstance(node, Literal):
@@ -42,9 +45,7 @@ def expression(node: Expr) -> str:
     if isinstance(node, StringTemplate):
         parts: list[str] = []
         cursor = 0
-        import re
-
-        for match in re.finditer(r"\{([A-Za-z_][A-Za-z0-9_ ]*)\}", node.value):
+        for match in _TEMPLATE_NAME.finditer(node.value):
             parts.append(repr(node.value[cursor : match.start()]))
             parts.append(f"str({_normalise(match.group(1))})")
             cursor = match.end()
@@ -57,8 +58,7 @@ def expression(node: Expr) -> str:
         return f"({expression(node.left)} {op} {expression(node.right)})"
     if isinstance(node, Call):
         callee = expression(node.callee)
-        if callee == "length":
-            callee = "len"
+        callee = {"length": "len", "sqrt": "math.sqrt", "square_root": "math.sqrt"}.get(callee, callee)
         return f"{callee}({', '.join(expression(arg) for arg in node.arguments)})"
     if isinstance(node, ListLiteral):
         return "[" + ", ".join(expression(item) for item in node.items) + "]"
@@ -75,18 +75,26 @@ def _emit_statements(statements: list[Statement], level: int = 0) -> list[str]:
     lines: list[str] = []
     indent = "    " * level
     for statement in statements:
+        if not isinstance(statement, If):
+            lines.append(f"{indent}# ponk-line:{statement.location.line}")
         if isinstance(statement, Let):
             lines.append(f"{indent}{statement.name} = {expression(statement.value)}")
         elif isinstance(statement, Assign):
             lines.append(f"{indent}{statement.name} = {expression(statement.value)}")
+        elif isinstance(statement, IndexAssign):
+            lines.append(
+                f"{indent}{statement.collection}[({expression(statement.index)}) - 1] = "
+                f"{expression(statement.value)}"
+            )
         elif isinstance(statement, Mutate):
             lines.append(f"{indent}{statement.name} {statement.operator}= {expression(statement.value)}")
         elif isinstance(statement, Clamp):
             lines.append(f"{indent}{statement.name} = max({expression(statement.lower)}, min({statement.name}, {expression(statement.upper)}))")
         elif isinstance(statement, Show):
-            lines.append(f"{indent}print({expression(statement.value)})")
+            lines.append(f"{indent}_ponk_show({statement.location.line}, {expression(statement.value)})")
         elif isinstance(statement, If):
             for index, branch in enumerate(statement.branches):
+                lines.append(f"{indent}# ponk-line:{branch.location.line}")
                 keyword = "if" if index == 0 else ("elif" if branch.condition is not None else "else")
                 condition = f" {expression(branch.condition)}" if branch.condition is not None else ""
                 lines.append(f"{indent}{keyword}{condition}:")
@@ -122,7 +130,20 @@ def generate(program: Program) -> str:
     functions = [statement for statement in program.statements if isinstance(statement, FunctionDef)]
     executable = [statement for statement in program.statements if not isinstance(statement, FunctionDef)]
     body = _emit_statements(functions) + _emit_statements(executable)
-    return "import math\n\n" + ("\n".join(body) if body else "pass") + "\n"
+    runtime = (
+        "def _ponk_show(line, value):\n"
+        "    print(value)\n"
+        "    if os.environ.get(\"_PONK_STUDIO_OUTPUTS\") == \"1\":\n"
+        "        record = {\"line\": line, \"output\": str(value)}\n"
+        "        print(\"PONK_OUTPUT_EVENT:\" + json.dumps(record), file=sys.stderr)\n"
+    )
+    return (
+        "import json\nimport math\nimport os\nimport sys\n\n"
+        + runtime
+        + "\n"
+        + ("\n".join(body) if body else "pass")
+        + "\n"
+    )
 
 
 generate_python = generate

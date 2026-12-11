@@ -19,10 +19,12 @@ from src.ast_nodes import (
     If,
     IfBranch,
     Index,
+    IndexAssign,
     Let,
     ListCreate,
     ListLiteral,
     Literal,
+    ModuleImport,
     Mutate,
     Name,
     Program,
@@ -67,7 +69,14 @@ class _SourceLine:
 
 _NOISE = {"the", "a", "an", "please", "then", "currently", "now"}
 _OPERATORS = {
+    "is greater than or equal to": (">=", 3),
+    "greater than or equal to": (">=", 3),
+    "is less than or equal to": ("<=", 3),
+    "less than or equal to": ("<=", 3),
     "is not equal to": ("!=", 3),
+    "does not equal": ("!=", 3),
+    "doesn't equal": ("!=", 3),
+    "isn't": ("!=", 3),
     "not equal to": ("!=", 3),
     "is not": ("!=", 3),
     "is equal to": ("==", 3),
@@ -95,6 +104,9 @@ _OPERATORS = {
 _OPERATOR_PATTERN = "|".join(
     re.escape(value) for value in sorted(_OPERATORS, key=len, reverse=True)
 )
+_OPERATOR_PRECEDENCE = {
+    symbol: precedence for symbol, precedence in _OPERATORS.values()
+}
 _EXPR_TOKEN = re.compile(
     rf'\s*(?:(?P<string>"(?:\\.|[^"\\])*")|(?P<number>\d[\d_]*(?:\.\d[\d_]*)?)|'
     rf'(?P<operator>(?<![A-Za-z0-9_])(?:{_OPERATOR_PATTERN})(?![A-Za-z0-9_]))|(?P<punct>[(),\[\]])|'
@@ -102,10 +114,15 @@ _EXPR_TOKEN = re.compile(
     re.IGNORECASE,
 )
 _LET = re.compile(
-    r"Let\s+(.+?)\s+be\s+(?:(a whole number|a decimal|text|truth value)\s+starting at\s+)?(.+)",
+    r"Let\s+(.+?)\s+(?:be|is|equal(?:\s+to)?)\s+"
+    r"(?:(a whole number|a decimal|text|truth value)\s+starting at\s+)?(.+)",
     re.IGNORECASE,
 )
-_ASSIGN = re.compile(r"Set\s+(.+?)\s+to\s+(.+)", re.IGNORECASE)
+_INDEX_ASSIGN = re.compile(
+    r"Set\s+(.+?)\s*\[\s*(.+)\s*\]\s+(?:to|equal(?:\s+to)?)\s+(.+)",
+    re.IGNORECASE,
+)
+_ASSIGN = re.compile(r"Set\s+(.+?)\s+(?:to|equal(?:\s+to)?)\s+(.+)", re.IGNORECASE)
 _ADD = re.compile(r"Add\s+(.+?)\s+to\s+(.+)", re.IGNORECASE)
 _SUBTRACT = re.compile(r"Subtract\s+(.+?)\s+from\s+(.+)", re.IGNORECASE)
 _MULTIPLY = re.compile(r"Multiply\s+(.+?)\s+by\s+(.+)", re.IGNORECASE)
@@ -120,7 +137,7 @@ _REPEAT_RANGE = re.compile(
 )
 _FOR_EACH = re.compile(r"For\s+each\s+(.+?)\s+in\s+(.+)", re.IGNORECASE)
 _FUNCTION = re.compile(r"To\s+(.+?)\s*(?:\((.*?)\))?", re.IGNORECASE)
-_DISPLAY = re.compile(r"(?:print|display|say|write)\s+(.+)", re.IGNORECASE)
+_DISPLAY = re.compile(r"(?:print(?:\s+out)?|display|say|write|tell\s+me|show\s+me)\s+(.+)", re.IGNORECASE)
 _DECLARE = re.compile(
     r"(?:create|make|define)\s+(?:a\s+)?variable\s+(?:called|named)\s+(.+?)\s+"
     r"(?:with\s+(?:the\s+)?value|as)\s+(.+)",
@@ -129,6 +146,20 @@ _DECLARE = re.compile(
 _CHANGE = re.compile(r"(?:change|update)\s+(.+?)\s+to\s+(.+)", re.IGNORECASE)
 _MAKE_EQUAL = re.compile(r"make\s+(.+?)\s+equal\s+to\s+(.+)", re.IGNORECASE)
 _INCREASE = re.compile(r"(increase|decrease)\s+(.+?)\s+by\s+(.+)", re.IGNORECASE)
+_ON_CLICK = re.compile(
+    r"(?:on\s+(?:button|screen)\s+click\s+run|"
+    r"when\s+(?:the\s+)?(?:player|user)\s+clicks?,?\s+run)\s+(.+)",
+    re.IGNORECASE,
+)
+_RENDER_BOARD = re.compile(
+    r"(?:render|draw)\s+(.+?)\s+as\s+(?:a\s+)?game\s+board",
+    re.IGNORECASE,
+)
+_ON_BOARD_CLICK = re.compile(
+    r"on\s+board\s+cell\s+click\s+run\s+(.+)",
+    re.IGNORECASE,
+)
+_MODULE_IMPORT = re.compile(r"(?:use|import)\s+([A-Za-z][A-Za-z0-9 _-]*)", re.IGNORECASE)
 
 
 def _strip_period(text: str) -> str:
@@ -177,7 +208,7 @@ def tokenize(source: str) -> list[Token]:
         prefix = raw[: len(raw) - len(raw.lstrip())]
         leading = len(prefix.expandtabs(4))
         text = _remove_inline_note(raw[len(prefix) :]).strip()
-        if not text or text.startswith("Note:") or text.startswith("#"):
+        if not text or text.startswith("Note:") or text.startswith("#") or text.startswith("***"):
             continue
         if leading > indent_stack[-1]:
             indent_stack.append(leading)
@@ -235,7 +266,7 @@ class _ExpressionParser:
         left = self._atom()
         while self.position < len(self.tokens):
             kind, op = self.tokens[self.position]
-            precedence = next((p for symbol, p in _OPERATORS.values() if symbol == op), -1)
+            precedence = _OPERATOR_PRECEDENCE.get(op, -1)
             if kind != "operator" or precedence < minimum:
                 break
             self.position += 1
@@ -315,16 +346,15 @@ def parse_expression(text: str, line: int = 1) -> Expr:
     natural_call = re.fullmatch(r"\s*(.+?)\s+from\s+(.+)\s*", text, re.IGNORECASE)
     if natural_call:
         function_name, raw_arguments = natural_call.groups()
-        if re.search(r"\d|\"", raw_arguments):
-            arguments = [
-                parse_expression(part, line)
-                for part in re.split(r"\s+and\s+", raw_arguments, flags=re.IGNORECASE)
-            ]
-            return Call(
-                SourceLocation(line),
-                Name(SourceLocation(line), _normalise_name(function_name)),
-                arguments,
-            )
+        arguments = [
+            parse_expression(part, line)
+            for part in re.split(r"\s+and\s+", raw_arguments, flags=re.IGNORECASE)
+        ]
+        return Call(
+            SourceLocation(line),
+            Name(SourceLocation(line), _normalise_name(function_name)),
+            arguments,
+        )
     return _ExpressionParser(text, line).parse()
 
 
@@ -391,10 +421,22 @@ class Parser:
         if match:
             name, declared_type, value = match.groups()
             return Let(loc, _normalise_name(name), parse_expression(value, line), declared_type)
+        match = _MODULE_IMPORT.fullmatch(text)
+        if match:
+            return ModuleImport(loc, _normalise_name(match.group(1)))
         match = _DECLARE.fullmatch(text)
         if match:
             name, value = match.groups()
             return Let(loc, _normalise_name(name), parse_expression(value, line))
+        match = _INDEX_ASSIGN.fullmatch(text)
+        if match:
+            collection, index, value = match.groups()
+            return IndexAssign(
+                loc,
+                _normalise_name(collection),
+                parse_expression(index, line),
+                parse_expression(value, line),
+            )
         match = _ASSIGN.fullmatch(text)
         if match:
             name, value = match.groups()
@@ -486,6 +528,17 @@ class Parser:
             return Break(loc)
         if text.lower() == "skip to next item":
             return Continue(loc)
+        match = _RENDER_BOARD.fullmatch(text)
+        if match:
+            board = Name(loc, _normalise_name(match.group(1)))
+            return Show(loc, Call(loc, Name(loc, "render_board"), [board]))
+        match = _ON_BOARD_CLICK.fullmatch(text)
+        if match:
+            action = Name(loc, _normalise_name(match.group(1)))
+            return Show(loc, Call(loc, Name(loc, "on_board_click"), [action]))
+        match = _ON_CLICK.fullmatch(text)
+        if match:
+            return Show(loc, parse_expression(f"on click from {match.group(1)}", line))
         match = _DISPLAY.fullmatch(text)
         if match:
             return Show(loc, parse_expression(match.group(1), line))
@@ -493,9 +546,11 @@ class Parser:
             return Show(loc, parse_expression(text[5:], line))
         if text.lower().endswith(":"):
             raise ParseError(f"Unsupported block header {text!r}", line, suggestion="Use If, While, Repeat, For each, or To.")
-        if text.endswith("."):
-            return Show(loc, parse_expression(text, line))
-        raise ParseError(f"Unsupported statement {source_line.text!r}", line, suggestion="Start with Let, Set, Add, Show, If, While, or Repeat.")
+        raise ParseError(
+            f"Unsupported statement {source_line.text!r}",
+            line,
+            suggestion="Use a supported Ponk statement such as 'Show ...' to display text.",
+        )
 
 
 def parse(source: str) -> Program:

@@ -1,0 +1,52 @@
+Let board be ["", "", "", "", "", "", "", "", ""]
+Let current player be "X"
+Let move count be 0
+Let game over be false
+
+Show "Tic Tac Toe"
+Show "Click an empty square to place your mark."
+Show "Turn: {current player}"
+Render board as a game board
+
+To player won from mark:
+    If board[1] is mark and board[2] is mark and board[3] is mark:
+        Give back true
+    If board[4] is mark and board[5] is mark and board[6] is mark:
+        Give back true
+    If board[7] is mark and board[8] is mark and board[9] is mark:
+        Give back true
+    If board[1] is mark and board[4] is mark and board[7] is mark:
+        Give back true
+    If board[2] is mark and board[5] is mark and board[8] is mark:
+        Give back true
+    If board[3] is mark and board[6] is mark and board[9] is mark:
+        Give back true
+    If board[1] is mark and board[5] is mark and board[9] is mark:
+        Give back true
+    If board[3] is mark and board[5] is mark and board[7] is mark:
+        Give back true
+    Give back false
+
+To take turn from square:
+    If game over is false:
+        If board[square] is "":
+            Set board[square] to current player
+            Add 1 to move count
+            If player won from current player:
+                Set game over to true
+                Show "{current player} wins!"
+            Otherwise if move count is 9:
+                Set game over to true
+                Show "It's a draw!"
+            Otherwise:
+                If current player is "X":
+                    Set current player to "O"
+                Otherwise:
+                    Set current player to "X"
+                Show "Turn: {current player}"
+        Otherwise:
+            Show "That square is already taken."
+    Otherwise:
+        Show "The game is over. Refresh the preview to play again."
+
+On board cell click run take turn

@@ -6,7 +6,7 @@ import json
 
 from src.ast_nodes import (
     Assign, Binary, Break, Call, Clamp, Continue, Expr, ForEach, FunctionDef,
-    If, Index, Let, ListCreate, ListLiteral, Literal, Mutate, Name, Program,
+    If, Index, IndexAssign, Let, ListCreate, ListLiteral, Literal, Mutate, Name, Program,
     RangeLoop, Repeat, Return, Show, Statement, StringTemplate, Unary, While,
 )
 
@@ -42,7 +42,12 @@ def expression(node: Expr) -> str:
             return f"Math.pow({expression(node.left)}, {expression(node.right)})"
         return f"({expression(node.left)} {op} {expression(node.right)})"
     if isinstance(node, Call):
-        callee = "ponkLength" if isinstance(node.callee, Name) and node.callee.identifier in {"length", "len"} else expression(node.callee)
+        if isinstance(node.callee, Name) and node.callee.identifier in {"length", "len"}:
+            callee = "ponkLength"
+        elif isinstance(node.callee, Name) and node.callee.identifier in {"sqrt", "square_root"}:
+            callee = "Math.sqrt"
+        else:
+            callee = expression(node.callee)
         return f"{callee}({', '.join(expression(arg) for arg in node.arguments)})"
     if isinstance(node, ListLiteral):
         return "new java.util.ArrayList<>(java.util.Arrays.asList(" + ", ".join(expression(i) for i in node.items) + "))"
@@ -105,6 +110,11 @@ def _block(statements: list[Statement], depth: int) -> list[str]:
             lines.append(f"{pad}{declaration} {item.name} = {expression(item.value)};")
         elif isinstance(item, Assign):
             lines.append(f"{pad}{item.name} = {expression(item.value)};")
+        elif isinstance(item, IndexAssign):
+            lines.append(
+                f"{pad}{item.collection}.set((int) ({expression(item.index)} - 1), "
+                f"{expression(item.value)});"
+            )
         elif isinstance(item, Mutate):
             lines.append(f"{pad}{item.name} {item.operator}= {expression(item.value)};")
         elif isinstance(item, Clamp):

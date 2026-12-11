@@ -22,13 +22,25 @@ python -m src.cli serve
 ```
 
 Open **http://127.0.0.1:8000** in your browser. The local studio includes a
-file list, editor, and console. Create, rename, delete, and switch between
-`.plain` files; the project is saved in that browser's local storage. Click
-**Run project** (or press Ctrl+Enter / Cmd+Enter) to compile and run all the
-files together. Functions and variables are shared across project files, and
-diagnostics identify the file and line. Stop the server with Ctrl+C in the
-terminal. The studio binds only to your own computer and does not require
-installing a package or starting a separate web framework.
+project manager, multi-file editor, live code helper, console, website preview,
+and a step-through variable inspector. Create, rename, delete, and switch
+projects; create files or import multiple `.ponk` files into the selected
+project. Projects are saved in that browser's local storage. Use **Export** to
+download a portable `.ponkproj.json` backup and **Import** to bring it back.
+Choose **Run program** to run all files in the active project, **Preview
+website** to render only the file open in the editor, or **Debug** to record
+execution steps for the project. Changing the selected file clears its previous
+website preview. Step and Back move through the trace and highlight the
+matching source line. Use the Show/Hide preview, debugger, and console controls
+to collapse those panels independently. The live helper checks syntax and
+names as you type and includes suggestions for problems. Use `***` at the start
+of a line for a comment. Project files can be treated as modules: add a matching
+file such as `helpers.ponk` and write `Use helpers` in the file that depends on
+it. Functions and variables are shared across project files, and diagnostics
+identify the file and line. Stop the server with Ctrl+C in the terminal. The
+studio binds only to your own computer and does not require installing a
+package or starting a separate web framework. For a step-by-step tour, see the
+[local studio guide](STUDIO_GUIDE.md).
 
 To use a different local port:
 
@@ -36,15 +48,19 @@ To use a different local port:
 python -m src.cli serve --port 8080
 ```
 
-Then visit http://127.0.0.1:8080. The browser playground currently runs programs
-using the Python target.
+Then visit http://127.0.0.1:8080. The browser playground runs projects using
+the Python target for **Run program**. **Preview website** compiles the active
+file using the HTML/JavaScript target and displays its result inside the studio.
+The web target supports a simple click action for interactive projects; see
+[`examples/click_game.ponk`](examples/click_game.ponk) and
+[`examples/tic_tac_toe.ponk`](examples/tic_tac_toe.ponk).
 
 You can still use the compiler directly from the terminal to check or run a
 source file without opening the playground:
 
 ```sh
-python -m src.cli check examples/ai_and_data.plain
-python -m src.cli run examples/ai_and_data.plain
+python -m src.cli check examples/ai_and_data.ponk
+python -m src.cli run examples/ai_and_data.ponk
 ```
 
 To use the shorter `plain` command instead, install the project in editable
@@ -52,14 +68,14 @@ mode from the repository root:
 
 ```sh
 python -m pip install -e .
-plain check examples/ai_and_data.plain
-plain run examples/ai_and_data.plain
+plain check examples/ai_and_data.ponk
+plain run examples/ai_and_data.ponk
 ```
 
 ## A small Ponk program
 
 The following is the complete content of
-[`examples/ai_and_data.plain`](examples/ai_and_data.plain):
+[`examples/ai_and_data.ponk`](examples/ai_and_data.ponk):
 
 ```text
 To add bonus from total (whole number) and bonus (whole number):
@@ -108,14 +124,20 @@ Show count.
 
 Ponk also accepts a few common conversational alternatives, such as
 `Please display count`, `Increase count by 1`, and
-`When count is at least 3:`. This is still a defined grammar, not unrestricted
-English translation: unsupported instructions need to be rewritten using a
-supported Ponk statement.
+`When count is at least 3:`. Assignments may use `Set count equal to 3`, and
+comparisons include phrases such as `is greater than or equal to`. You can call
+an action with natural arguments, for example `Show add values from left and
+right`, or ask for output with `Show me count`. This is still a defined grammar,
+not unrestricted English translation: unsupported instructions need to be
+rewritten using a supported Ponk statement.
 
 The compiler checks that names are defined, functions and loop control are used
 in valid places, and expressions follow Ponk's grammar. Invalid code is
 reported in the browser console or terminal with a line number and a
-suggestion where available.
+suggestion where available. Ponk recognizes a growing set of natural-language
+phrases, but it does not use a remote AI model and cannot turn arbitrary prose
+into unambiguous executable code. Unsupported wording is reported rather than
+silently guessed.
 
 ## What this version can do
 
@@ -149,16 +171,29 @@ into a Ponk program.
 `--target`:
 
 ```sh
-python -m src.cli build examples/ai_and_data.plain --target python -o dist
-python -m src.cli build examples/ai_and_data.plain --target cpp -o dist
-python -m src.cli build examples/ai_and_data.plain --target java -o dist
-python -m src.cli build examples/fullstack_dashboard.plain --target web -o dist
+python -m src.cli build examples/ai_and_data.ponk --target python -o dist
+python -m src.cli build examples/ai_and_data.ponk --target cpp -o dist
+python -m src.cli build examples/ai_and_data.ponk --target java -o dist
+python -m src.cli build examples/fullstack_dashboard.ponk --target web -o dist
 ```
 
 The web target creates a standalone HTML file; it is not run in the terminal.
 For native C++ or Java output, add `--release` to compile it (requires `g++`
 with C++20 support or `javac`). `run --target cpp` and `run --target java` also
 require their respective compilers. The default `run` target is Python.
+
+For a small Ponk-authored website, build the included example and open the
+generated HTML file in a browser:
+
+```sh
+python -m src.cli build examples/basic_website.ponk --target web -o dist
+```
+
+In the web target, each `Show` statement renders a line of text on the page;
+the first line is styled as its heading. In the studio, paste the click-game
+or Tic Tac Toe example into a `.ponk` file and choose **Preview website** to
+play it. Tic Tac Toe uses a nine-item list, one-based list-cell assignment,
+`Render ... as a game board`, and `On board cell click run ...`.
 
 ## Run the tests
 

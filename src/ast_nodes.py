@@ -86,6 +86,13 @@ class Assign(Statement):
 
 
 @dataclass
+class IndexAssign(Statement):
+    collection: str
+    index: Expr
+    value: Expr
+
+
+@dataclass
 class Mutate(Statement):
     name: str
     operator: str
@@ -169,6 +176,11 @@ class Continue(Statement):
 class ListCreate(Statement):
     name: str
     items: list[Expr]
+
+
+@dataclass
+class ModuleImport(Statement):
+    name: str
 
 
 @dataclass
