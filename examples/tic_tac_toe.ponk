@@ -6,6 +6,7 @@ Let game over be false
 Show "Tic Tac Toe"
 Show "Click an empty square to place your mark."
 Show "Turn: {current player}"
+Show "Use Play to restart the game."
 Render board as a game board
 
 To player won from mark:
@@ -47,6 +48,18 @@ To take turn from square:
         Otherwise:
             Show "That square is already taken."
     Otherwise:
-        Show "The game is over. Refresh the preview to play again."
+        Show "The game is over. Use Play to start a new game."
 
+To reset game:
+    Repeat with square from 1 to 9:
+        Set board[square] to ""
+    Set current player to "X"
+    Set move count to 0
+    Set game over to false
+    Render board as a game board
+    On board cell click run take turn
+    Show "New game: X goes first."
+    Show "Turn: X"
+
+On button click run reset game
 On board cell click run take turn

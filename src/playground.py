@@ -1345,20 +1345,32 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
 
     def _valid_local_request(self) -> bool:
         port = self.server.server_port
-        if not self._is_loopback_authority(self.headers.get("Host", ""), port):
+        host = self.headers.get("Host", "")
+        if not (
+            self._is_loopback_authority(host, port)
+            or self._is_trusted_forwarded_authority(host, port)
+        ):
             return False
         origin = self.headers.get("Origin")
         if origin is None:
             return True
         try:
             parsed_origin = urlsplit(origin)
-            return (
+            if parsed_origin.path not in {"", "/"} or parsed_origin.username or parsed_origin.password:
+                return False
+            if (
                 parsed_origin.scheme == "http"
-                and parsed_origin.path in {"", "/"}
-                and not parsed_origin.username
-                and not parsed_origin.password
                 and self._is_loopback_authority(parsed_origin.netloc, port)
-            )
+            ):
+                return True
+            if (
+                parsed_origin.scheme == "https"
+                and self._is_trusted_forwarded_authority(parsed_origin.netloc, port)
+                and parsed_origin.hostname
+                and parsed_origin.hostname.lower() == urlsplit("//" + host).hostname.lower()
+            ):
+                return True
+            return False
         except ValueError:
             return False
 
@@ -1378,6 +1390,38 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
             if hostname.lower() == "localhost":
                 return True
             return ipaddress.ip_address(hostname).is_loopback
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _is_trusted_forwarded_authority(authority: str, port: int) -> bool:
+        try:
+            parsed = urlsplit("//" + authority)
+            hostname = parsed.hostname
+            if (
+                not hostname
+                or parsed.path
+                or parsed.username
+                or parsed.password
+            ):
+                return False
+            if parsed.port is not None and parsed.port not in {port, 80, 443}:
+                return False
+            hostname = hostname.lower()
+            forwarding_domain = os.environ.get(
+                "GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", ""
+            ).lower().strip(".")
+            trusted_suffixes = (
+                forwarding_domain,
+                "app.github.dev",
+                "github.dev",
+                "githubpreview.dev",
+                "vscode.dev",
+            )
+            return any(
+                suffix and (hostname == suffix or hostname.endswith("." + suffix))
+                for suffix in trusted_suffixes
+            )
         except ValueError:
             return False
 

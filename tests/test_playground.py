@@ -312,6 +312,36 @@ class PlaygroundHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(response)["ok"])
 
+    def test_accepts_codespaces_forwarded_origin(self) -> None:
+        status, _, response = self._request(
+            "POST",
+            "/api/check",
+            b'{"source":"Show 1"}',
+            {
+                "Content-Type": "application/json",
+                "Host": "test-8000.app.github.dev",
+                "Origin": "https://test-8000.app.github.dev",
+            },
+        )
+
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(response)["ok"])
+
+    def test_rejects_untrusted_forwarded_origin(self) -> None:
+        status, _, response = self._request(
+            "POST",
+            "/api/check",
+            b'{"source":"Show 1"}',
+            {
+                "Content-Type": "application/json",
+                "Host": "example.com",
+                "Origin": "https://example.com",
+            },
+        )
+
+        self.assertEqual(status, 403)
+        self.assertFalse(json.loads(response)["ok"])
+
     def test_rejects_non_local_origin(self) -> None:
         status, _, response = self._request(
             "POST",
